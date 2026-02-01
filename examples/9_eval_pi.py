@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 import websockets
 import spdlog
+from pathlib import Path
 from dataclasses import dataclass
 
 # --- Your Custom Imports ---
@@ -16,10 +17,11 @@ from dex_control.robot.robot_client import FrankaRobotClient
 class EvalConfig:
     # Server
     uri: str = "ws://192.168.1.2:8000"
+    prompt: str = "put all objects into the box on the right"
 
     # Control Parameters
-    control_frequency: int = 15      # Hz (Matches Droid)
-    open_loop_horizon: int = 8       # How many actions to execute from chunk before querying again
+    control_frequency: int = 1       # Hz (Matches Droid)
+    open_loop_horizon: int = 1       # How many actions to execute from chunk before querying again
 
     # Image Parameters
     resize_resolution: tuple = (224, 224)
@@ -32,20 +34,34 @@ class EvalConfig:
     # Dry run mode (test cameras and robot without server)
     dry_run: bool = False
 
+    # Debugging
+    save_obs: bool = True                  # Save payload being sent to the policy server
+    save_obs_dir: str = "debug/obs_logs"    # Directory to store saved observations
+    save_obs_every: int = 1                 # Save every Nth policy query
+
+    # Safety / debugging control
+    wait_for_enter: bool = False            # If True, wait for Enter before executing each action
+
 logger = spdlog.ConsoleLogger("Pi_Evaluator")
 logger.set_level(spdlog.LogLevel.INFO)
 
 class PiEvaluator:
     def __init__(self, config: EvalConfig):
         self.cfg = config
+        self.query_idx = 0
+        self.current_prompt = self.cfg.prompt
         
-        # --- Hardware Initialization (Uncomment for real usage) ---
-        # self.camera = ZedCamera()
+        # Hardware Initialization
         self.robot = FrankaRobotClient(server_addr="tcp://192.168.1.7:4242")
-    
-        # initialize multi-camera wrapper
         self.multi_camera = MultiCameraWrapper()
 
+        # Prepare debug directory if needed
+        if self.cfg.save_obs:
+            self.save_dir = Path(self.cfg.save_obs_dir)
+            self.save_dir.mkdir(parents=True, exist_ok=True)
+            logger.info(f"Saving observations every {self.cfg.save_obs_every} query(ies) to {self.save_dir}")
+        else:
+            self.save_dir = None
         
         # State tracking
         self.actions_from_chunk_completed = 0
@@ -55,10 +71,8 @@ class PiEvaluator:
         """
         Get observations from real ZED cameras and robot state.
         """
-        # 1. Read all cameras
-        obs_dict, _ = self.multi_camera.read_cameras()
 
-        # 2. Extract images by searching for camera ID in keys (like reference code)
+        obs_dict, _ = self.multi_camera.read_cameras()
         image_observations = obs_dict.get("image", {})
         left_image, right_image, wrist_image = None, None, None
 
@@ -75,9 +89,6 @@ class PiEvaluator:
         if left_image is not None:
             left_image = left_image[..., :3]  # Drop alpha
             left_image = left_image[..., ::-1]  # BGR to RGB
-        # else:
-        #     logger.warn(f"Left camera {self.cfg.left_camera_id} not found in {list(image_observations.keys())}")
-        #     left_image = np.random.randint(0, 255, (224, 224, 3), dtype=np.uint8)
 
         if right_image is not None:
             right_image = right_image[..., :3]  # Drop alpha
@@ -86,9 +97,6 @@ class PiEvaluator:
         if wrist_image is not None:
             wrist_image = wrist_image[..., :3]  # Drop alpha
             wrist_image = wrist_image[..., ::-1]  # BGR to RGB
-        # else:
-        #     logger.warn(f"Wrist camera {self.cfg.wrist_camera_id} not found in {list(image_observations.keys())}")
-        #     wrist_image = np.random.randint(0, 255, (224, 224, 3), dtype=np.uint8)
 
         # 3. Get Robot State
         joints = self.robot.get_joint_positions()
@@ -111,36 +119,39 @@ class PiEvaluator:
             img = cv2.resize(img, self.cfg.resize_resolution)
         return img
 
-    def run_dry_run(self, num_steps: int = 10):
-        """Test cameras and robot without connecting to server."""
-        logger.info("=== DRY RUN MODE ===")
-        logger.info("Testing camera and robot connections...")
+    def maybe_save_observation(self, obs, payload):
+        """
+        Save the exact payload sent to the policy server (plus raw images) for debugging.
+        """
+        if not self.cfg.save_obs:
+            self.query_idx += 1
+            return
+        if self.query_idx % self.cfg.save_obs_every != 0:
+            self.query_idx += 1
+            return
 
-        for step in range(num_steps):
-            loop_start_time = time.time()
+        save_dict = {}
 
-            # Get observation
-            obs = self.get_real_observation()
+        # Model inputs (already resized/processed)
+        if payload.get("observation/exterior_image_1_left") is not None:
+            save_dict["input/exterior_image_1_left"] = payload["observation/exterior_image_1_left"]
+        if payload.get("observation/wrist_image_left") is not None:
+            save_dict["input/wrist_image_left"] = payload["observation/wrist_image_left"]
+        save_dict["input/joint_position"] = payload["observation/joint_position"]
+        save_dict["input/gripper_position"] = payload["observation/gripper_position"]
 
-            # Log observation info
-            logger.info(f"Step {step + 1}/{num_steps}")
-            logger.info(f"  Left image shape: {obs['left_image'].shape}")
-            logger.info(f"  Wrist image shape: {obs['wrist_image'].shape}")
-            logger.info(f"  Joint positions: {obs['joints']}")
-            logger.info(f"  Gripper position: {obs['gripper']}")
+        # Raw images (pre-resize) in case you need to inspect original frames
+        if obs.get("left_image") is not None:
+            save_dict["raw/left_image"] = obs["left_image"]
+        if obs.get("right_image") is not None:
+            save_dict["raw/right_image"] = obs["right_image"]
+        if obs.get("wrist_image") is not None:
+            save_dict["raw/wrist_image"] = obs["wrist_image"]
 
-            # Generate fake action for testing
-            fake_action = np.random.uniform(-0.1, 0.1, 8).astype(np.float32)
-            logger.info(f"  Fake action: {fake_action}")
-
-            # Frequency control
-            elapsed = time.time() - loop_start_time
-            target_dt = 1.0 / self.cfg.control_frequency
-            sleep_time = target_dt - elapsed
-            if sleep_time > 0:
-                time.sleep(sleep_time)
-
-        logger.info("=== DRY RUN COMPLETE ===")
+        filename = self.save_dir / f"policy_query_{self.query_idx:06d}.npz"
+        np.savez_compressed(filename, **save_dict)
+        logger.info(f"Saved observation payload to {filename}")
+        self.query_idx += 1
 
     async def run_eval_loop(self):
         logger.info(f"Connecting to {self.cfg.uri}...")
@@ -178,8 +189,10 @@ class PiEvaluator:
                             "observation/wrist_image_left": self.process_image(obs["wrist_image"]),
                             "observation/joint_position": obs["joints"],
                             "observation/gripper_position": obs["gripper"],
-                            "prompt": "reach the red apple, and back to the home position",
+                            "prompt": self.current_prompt,
                         }
+
+                        self.maybe_save_observation(obs, payload)
                         
                         # Send Request
                         # logger.info("Querying Policy Server...") 
@@ -204,12 +217,11 @@ class PiEvaluator:
                     raw_action = self.pred_action_chunk[self.actions_from_chunk_completed]
                     self.actions_from_chunk_completed += 1
 
-                    # --- Post-Processing (From OpenPI) ---
-                    # 1. Binarize Gripper (Last dim)
-                    gripper_act = 1.0 if raw_action[-1] > 0.5 else 0.0
-                    
-                    # 2. Combine & Clip
-                    action_to_exec = np.concatenate([raw_action[:-1], [gripper_act]])
+                    # Binary gripper: >0.5 means close, else open
+                    gripper_closed = bool(raw_action[-1] > 0.5)
+
+                    # Combine joint velocities with binary gripper flag for logging
+                    action_to_exec = np.concatenate([raw_action[:-1], [1.0 if gripper_closed else 0.0]])
                     action_to_exec = np.clip(action_to_exec, -1, 1)
 
                     print(f"Executing Action: {action_to_exec}", flush=True)
@@ -218,14 +230,27 @@ class PiEvaluator:
                     # 4. Execute on Robot
                     # ---------------------------------------------------------
 
-                    # this is a chunk, we need to run a loop to execute each action
-                    # execute joint velocities
-                    self.robot.move_joint_velocity(action_to_exec[:7])
+                    if self.cfg.wait_for_enter:
+                        # Pause until user presses Enter; allow entering a new prompt to start a new task
+                        user_in = await asyncio.to_thread(
+                            input,
+                            "Press Enter to execute the next action, or type a new prompt to start a new task: "
+                        )
+                        user_in = user_in.strip()
+                        if user_in:
+                            # Switch to new prompt and force a fresh policy query
+                            self.current_prompt = user_in
+                            self.pred_action_chunk = None
+                            self.actions_from_chunk_completed = 0
+                            logger.info(f"Switched prompt to: '{self.current_prompt}'")
+                            continue  # Skip executing this action; fetch new chunk next loop
 
-                    if gripper_act == 1.0:
-                        self.robot.close_gripper()
-                    elif gripper_act == 0.0:
-                        self.robot.open_gripper()
+                    self.robot.move_joint_velocity(action_to_exec[:7])
+                    # Binary gripper command (Robotiq 2F-85)
+                    if gripper_closed:
+                        self.robot.close_gripper(speed=50)
+                    else:
+                        self.robot.open_gripper(speed=50)
 
                     # ---------------------------------------------------------
                     # 5. Frequency Control (Hz Matching)
@@ -254,9 +279,6 @@ if __name__ == "__main__":
     evaluator = PiEvaluator(config)
 
     try:
-        # if config.dry_run:
-        #     evaluator.run_dry_run(num_steps=10)
-        # else:
         asyncio.run(evaluator.run_eval_loop())
     except KeyboardInterrupt:
         logger.info("Stopping...")
