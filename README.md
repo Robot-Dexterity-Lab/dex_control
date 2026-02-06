@@ -18,9 +18,23 @@ Franka Research 3 Control Framework supporting teleoperation, real-time control.
     - [x] Add error handling, support for reconnecting, recalling, and rerunning processes
 - [x] Add support for inference pipeline
 - [x] Perform comprehensive real robot testing
+- [x] Support UV
+- [ ] Add visualizer for robot deployment
 - [ ] Write a detailed installation guide from scratch
 
 ## Installation
+
+### Prerequisites
+
+We suggest uses `uv` (or conda). Pick one install method: 
+If you prefer conda, please refer CONDA_INSTALL.md
+
+```bash
+# Recommended (Usually need sudo)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+### Setup
 
 1. **Clone the repository:**
 
@@ -28,20 +42,26 @@ Franka Research 3 Control Framework supporting teleoperation, real-time control.
    ```bash
    git clone --recurse-submodules https://github.com/Robot-Dexterity-Lab/dex-control
    cd dex-control
-   conda create -n dex-control python=3.10
-   conda activate dex-control
-   pip install .
+   
+   # Create virtual environment at project root (creates .venv/ directory)
+   uv venv --python 3.10/3.12
+   source .venv/bin/activate  # On Linux/macOS (.venv\Scripts\activate on Windows)
+   uv pip install -e .
    ```
 
    On the **NUC** (robot/server PC):
    ```bash
    bash sync_infra.sh   # (edit LOCAL_DIR and NUC_DIR inside sync_infra.sh as needed)
    cd dex-control
-   conda create -n dex-control python=3.10
-   conda activate dex-control
-   pip install .
+   
+   # Create virtual environment at project root (creates .venv/ directory)
+   uv venv --python 3.12
+   source .venv/bin/activate
+   uv pip install -e .
    bash scripts/install.sh
    ```
+
+   > **Important:** Always run commands from the project root directory (`dex-control/`). The virtual environment `.venv/` should be created at the project root, not in subdirectories.
 
    > **Tip:** Use `--recurse-submodules` during cloning to automatically initialize submodules. Otherwise, after cloning, run `git submodule update --init --recursive`.
 
@@ -56,26 +76,26 @@ bash scripts/install_all.sh
 
 ## Usage
 
-We recommend the following tmux setup:
+We recommend the following setup: NUC server we suggest use tmux
 ```
-+-------------------------+-------------------------+
-|                         |                         |
-|      Server (NUC)       |     Runner (Laptop)     |
-+-------------------------+                         |
-|    Scripts (Laptop)     |                         |
-|                         |                         |
-+-------------------------+-------------------------+
++-------------+-------------+
+|   Server    |   Runner    |   
+|    (NUC)    |    (pc)     |  
++-------------+-------------+ 
+|   Runner    |   Scripts   |  
+|    (PC)     |    (PC)     |  
++-------------+-------------+   
 ```
 
 ### 1. Start Up (on NUC/Robot PC)
 1. On the NUC, run
 ```bash
-conda activate dex-control
+source .venv/bin/activate  # Activate uv virtual environment
 python dex_control/robot/franka_wrapper.py --ip <ROBOT_IP> --controller-type joint_impedance
 ```
 2. On the laptop, run
 ```bash
-conda activate dex-control
+source .venv/bin/activate  # Activate uv virtual environment
 python basic_control/.py
 ```
 
@@ -135,3 +155,7 @@ python dex_control/robot/robot_client.py --ip <NUC_IP>
 ```
 
 Reset script: `python scripts/reset_robot.py`
+
+
+## Ack
+we have ACKOWLEDGE.md
