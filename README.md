@@ -1,129 +1,80 @@
 # dex-control
+**A Python Franka Control Framework**
 
-Franka Research 3 Control Framework supporting teleoperation, real-time control.
+Purely Python Franka Research 3 control framework for teleoperation, data collection, and real-time control. If you need more advanced control with ROS 2 integration, see our ROS 2 control implementation.
 
-## TODO
+## Features
 
-- [x] Communication
-- [x] Basic control API
-- [x] Integrate teleoperation and data collection workflows  
-    - [x] Add error handling, support for reconnecting, recalling, and rerunning processes
-- [x] Add support for inference pipeline
-- [x] Perform comprehensive real robot testing
-- [ ] Write a detailed installation guide from scratch
+- **Teleoperation** — SpaceMouse, motion tracker, kinesthetic teaching, and VR;
+- **Data collection** — multi-camera (ZED, GoPro, RealSense) recording with synchronized trajectories
+- **Visualization** — browser-based visualizer
+- **Gripper support** — Robotiq/Franka gripper control
+- **Calibration** — hand-eye calibration utilities
 
-## Installation
+## Quick Start
 
-1. **Clone the repository:**
+### Install
 
-   On your **laptop or desktop** (local development machine):
-   ```bash
-   git clone --recurse-submodules https://github.com/Robot-Dexterity-Lab/dex-control
-   cd dex-control
-   conda create -n dex-control python=3.10
-   conda activate dex-control
-   pip install .
-   ```
-
-   On the **NUC** (robot/server PC):
-   ```bash
-   bash sync_infra.sh   # (edit LOCAL_DIR and NUC_DIR inside sync_infra.sh as needed)
-   cd dex-control
-   conda create -n dex-control python=3.10
-   conda activate dex-control
-   pip install .
-   bash scripts/install.sh
-   ```
-
-   > **Tip:** Use `--recurse-submodules` during cloning to automatically initialize submodules. Otherwise, after cloning, run `git submodule update --init --recursive`.
-
-   > **Note:** Before making any edits, make sure to run `sync_infra.sh` to synchronize code between your local machine and the NUC.
-
-
-2. (Recommended) Install all dependencies and setup in one step using the provided setup script:
 ```bash
-bash scripts/install_all.sh 
+git clone --recurse-submodules https://github.com/Robot-Dexterity-Lab/dex-control
+cd dex-control
+pip install .
+
+# (Optional) Quest 3 VR controller support
+git submodule update --init dex_control/dependencies/quest3-controller-tracker
 ```
 
+### Run
 
-## Usage
-
-We recommend the following tmux setup:
-```
-+-------------------------+-------------------------+
-|                         |                         |
-|      Server (NUC)       |     Runner (Laptop)     |
-+-------------------------+                         |
-|    Scripts (Laptop)     |                         |
-|                         |                         |
-+-------------------------+-------------------------+
-```
-
-### 1. Start Up (on NUC/Robot PC)
-1. On the NUC, run
 ```bash
-conda activate dex-control
-python dex_control/robot/franka_wrapper.py --ip <ROBOT_IP> --controller-type joint_impedance
-```
-2. On the laptop, run
-```bash
-conda activate dex-control
-python basic_control/.py
-```
+# 1. Sync code to NUC (after any local changes)
+bash scripts/sync_infra.sh
 
-### 2. Connect from Client (on your PC)
-You can find additional usage examples inside the `examples` directory, such as:
+# 2. Start server on NUC
+python scripts/start_robot_server.py
 
-```python
-from dex_control.robot.robot_client import FrankaRobotClient
-
-# Initialize client with the NUC's IP address
-robot = FrankaRobotClient(server_addr="tcp://<NUC_IP>:4242")
-
-# Get robot state
-state = robot.get_ee_pose()
-print("Joints:", robot.get_joint_positions())
-
-# Move robot
-robot.move_ee_pose([0.1, 0.0, 0.0], delta=True)  # Move x -> 10 cm
-
-# Move end-effector to a target pose (translation + quaternion as a list)
-# Example: Move to absolute position [x, y, z, qx, qy, qz, qw]
-robot.move_ee_pose([0.55, 0.0, 0.4, 0.0, 0.0, 1.0, 0.0], delta=False)
-
-# Move end-effector by a relative translation (in meters)
-# Move z -> 10 cm down (if delta=True, negative z direction moves up)
-# In absolute cmd, +z will move up, -z will move down.
-robot.move_ee_pose([0.0, 0.0, 0.1], delta=True) 
-
-# Move end-effector by a relative translation + orientation change (both relative)
-# [dx, dy, dz, dqx, dqy, dqz, dqw], delta=True
-relative_translation = [0.0, 0.10, 0.0]
-relative_quaternion = [0.0, 0.0, 0.0, 1.0]  # No rotation (relative), of course you can use abs control 
-robot.move_ee_pose(relative_translation + relative_quaternion, delta=True)
+# 3. Connect from client
+python scripts/start_client.py
 ```
 
 ### Examples
-```bash
-python examples/0_basic_control.py
+
+| Script | Description |
+|--------|-------------|
+| `examples/0_basic_control.py` | Basic end-effector control |
+| `examples/1_spacemouse_teleop.py` | SpaceMouse teleoperation |
+| `examples/2_tracker_teleop.py` | Hand tracker teleoperation |
+| `examples/3_zmq_bridge.py` | ZMQ bridge for external control |
+| `examples/4_kinesthetic_teaching.py` | Kinesthetic teaching |
+| `examples/6_reset.py` | Reset robot to home pose |
+| `examples/7_replay.py` | Replay a recorded trajectory |
+
+## Documentation
+
+- [Teleoperation](docs/TELEOP.md) — supported teleop methods and setup
+- [Robot PC Setup](docs/ROBOT_PC.md) — NUC-side server and controller setup
+- [Data Collection](docs/DATA_COLLECT.md) — recording SOP, camera setup
+- [Camera Calibration](scripts/calibration/CAMERA_CALI.md) — eye-to-hand calibration
+- [Configuration](config/) — YAML configs for robot and kinesthetic teaching
+
+## Project Structure
+
+```
+dex-control/
+├── config/             # YAML configs
+├── dex_control/
+│   ├── robot/          # Server, client, robot interface
+│   ├── teleop/         # Teleoperation backends
+│   ├── camera/         # Camera drivers (RealSense, ZED, GoPro)
+│   ├── gripper/        # Gripper control (Robotiq)
+│   ├── data/           # Data processing
+│   └── utils/          # Shared utilities, visualization
+├── assets/             # Robot URDF and meshes
+├── examples/           # Usage examples
+├── scripts/            # Setup, calibration, data collection
+└── docs/               # Documentation
 ```
 
-or run teleoperation with the SpaceMouse:
+## Acknowledgments
 
-```bash
-python examples/1_spacemouse_teleop.py --ip <ROBOT_IP>
-```
-
-Replace `<ROBOT_IP>` with your NUC or robot server's IP address as needed.
-
-
-
-### CLI Client Usage
-
-You can also use the client script directly from the command line:
-
-```bash
-python dex_control/robot/robot_client.py --ip <NUC_IP>
-```
-
-Reset script: `python scripts/reset_robot.py`
+Built by [Jinzhou Li](https://kingchou007.github.io/) @ [Duke Dexterity Lab](https://github.com/Robot-Dexterity-Lab). Built on [franky](https://github.com/TimSchneider42/franky) for low-level control, communication inspired by [EVA](https://github.com/willjhliang/eva)'s ZeroRPC setup, and data pipeline inspired by [DROID](https://github.com/droid-dataset/droid). If you use our codebase, please consider citing them. You can find the cite button in the sidebar.
